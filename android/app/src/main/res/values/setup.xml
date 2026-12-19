@@ -57,4 +57,9 @@
     <string name="setup_steam_installed">Installed from Steam</string>
     <string name="setup_patch_installed">Korean patch applied</string>
   <string name="setup_guard_instead">Enter Steam Guard code instead</string>
+    <string name="setup_myanmar">Apply a Myanmar patch ZIP</string>
+    <string name="setup_myanmar_update">Update the Myanmar patch ZIP</string>
+    <string name="setup_myanmar_info">Choose a Myanmar (Unicode) patch ZIP containing manifest.json and script_text_my.ctd. Replacement images are optional. Myanmar then appears in Settings → Language.</string>
+    <string name="setup_myanmar_applied">Myanmar patch applied. Choose မြန်မာ in Settings → Language. Import a newer ZIP here to update it.</string>
+    <string name="setup_myanmar_vanilla_only">The Myanmar patch needs the standard Steam installation, not the Korean edition.</string>
 </resources>

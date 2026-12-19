@@ -20,7 +20,21 @@ std::string normalizeCtdLine(std::string input);
 std::string stripDisplayControls(const std::string& input);
 // Drop CTD continuation indents after Japanese punctuation, retaining paragraph indents.
 std::string compactDialogueSpacing(const std::string& input,const std::string& preceding={});
-// Count Unicode scalars in visible base text; ruby readings are annotations.
+// Myanmar script helpers shared with Android's ScriptText (same tables, same rules).
+bool myanmarMark(uint32_t scalar);
+bool myanmarLetter(uint32_t scalar);
+// Reveal-unit counter: one unit per scalar, except that Myanmar combining marks,
+// ZWJ/ZWNJ and a consonant stacked after virama (U+1039) join the current unit,
+// and ZWSP/BOM take no unit. Non-Myanmar text therefore counts exactly as scalars.
+class RevealUnits {
+    size_t count_=0;bool started_=false,joinNext_=false;
+public:
+    bool feed(uint32_t scalar); // True when this scalar starts a new unit.
+    void reset(){started_=false;joinNext_=false;}
+    size_t total()const{return count_;}
+    static size_t count(const std::string& utf8);
+};
+// Count reveal units in visible base text; ruby readings are annotations.
 // Native inline style/presentation controls have no glyph or reveal interval.
 size_t visibleLength(const std::string& input);
 // Supported inline-font producer for the next native140 job. Ruby raw fields

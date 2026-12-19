@@ -60,6 +60,16 @@ int main(int argc,char** argv){
         check(visibleLength("@@iX\\@iY@IZ")==7,"raw italic has no double-at/backslash escape; uppercase stays literal");
         check(visibleLength("<I>A</I><i0>B</i0><fr>C")==3,"native internal italic names are case insensitive prefix matches");
         check(visibleLength("@i<AB|@p2/R><A@iB|@iR>")==6,"outer italic controls do not recursively consume raw controls inside ruby base");
+        // Myanmar: one reveal unit per syllable cluster; must match Android ScriptText.units.
+        using mahoyo::text::RevealUnits;
+        check(visibleLength(u8"\u1019\u103C\u1014\u103A\u1019\u102C")==3,"Myanmar medial, asat and vowel signs join their consonant");
+        check(visibleLength(u8"\u1000\u103B\u1031\u1038\u1007\u1030\u1038")==2,"pre-base vowel E is stored after the consonant and joins it");
+        check(visibleLength(u8"\u1021\u1004\u103A\u1039\u1002\u101C\u102D\u1015\u103A")==4,"kinzi joins the following stacked consonant");
+        check(visibleLength(u8"\u1019\u1014\u1039\u1010\u101C\u1031\u1038")==3,"virama stacks the next consonant into one cluster");
+        check(visibleLength(u8"\u1019\u103C\u1014\u103A\u200B\u1019\u102C")==3,"zero-width space line-break hints take no reveal time");
+        check(visibleLength(u8"\u103Aa")==2&&visibleLength(u8"\u1019@i\u103C")==2,"orphan marks and marks after a control still take one step");
+        check(visibleLength(u8"<\u1019\u103C\u1014\u103A\u1019\u102C|\u1019>\n\u1000\u103B")==4,"Myanmar ruby bases and LF reset clusters like Android tokens");
+        check(RevealUnits::count(u8"\u1019\u103C\u1014\u103A\u1019\u102C")==3&&RevealUnits::count(u8"日本語😀")==4,"standalone unit counter matches scalars outside Myanmar");
         check(visibleLength("@i@a1AB@r@z@c1C@c5D@a2E")==5,"presentation controls have no glyph or reveal delay");
         check(visibleLength("<A@a1B|@c1R>")==5,"raw ruby fields are not recursively compiled");
         check(visibleLength("@a0@a3@cX@A1")==12,"unknown syntax remains literal");

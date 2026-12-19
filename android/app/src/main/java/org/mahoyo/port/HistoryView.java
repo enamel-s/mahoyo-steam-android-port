@@ -58,23 +58,34 @@ final class HistoryView extends SwipeDialog {
 
     static final class Glyph {
         final String base,reading;final float x,y,rx,ry;final int color,shadow;final boolean italic;
-        Glyph(TextOverlay.NativeTextToken token,float x,float y,float rx,float ry,int color,int shadow){base=token.base;reading=token.ruby.text;this.x=x;this.y=y;this.rx=rx;this.ry=ry;this.color=color;this.shadow=shadow;italic=token.italic;}
+        Glyph(TextOverlay.NativeTextToken token,float x,float y,float rx,float ry,int color,int shadow){this(token.base,token.ruby.text,x,y,rx,ry,color,shadow,token.italic);}
+        Glyph(String base,String reading,float x,float y,float rx,float ry,int color,int shadow,boolean italic){this.base=base;this.reading=reading;this.x=x;this.y=y;this.rx=rx;this.ry=ry;this.color=color;this.shadow=shadow;this.italic=italic;}
+        /** Extends a same-line, same-style Myanmar run so it is shaped as one piece. */
+        boolean joins(TextOverlay.NativeTextToken token,float y,int color,int shadow){return this.y==y&&reading.isEmpty()&&token.ruby.text.isEmpty()&&italic==token.italic&&this.color==color&&this.shadow==shadow&&ScriptText.continues(base,token.base,token.soft);}
     }
     static final class Layout {
         final Glyph[] glyphs;final float height;final String caption;
-        Layout(HistoryModel.Group group,float width,float font,TextPaint paint){ArrayList<Glyph> out=new ArrayList<>();StringBuilder description=new StringBuilder();paint.setTypeface(NORMAL);paint.setTextSize(font);float x=0,y=-paint.ascent()+font*.7f;
-            for(HistoryModel.Row row:group.rows){y+=row.leadingBreaks*font*1.65f;if(row.leadingBreaks>0){description.append('\n');x=0;}
+        Layout(HistoryModel.Group group,float width,float font,TextPaint paint){ArrayList<Glyph> out=new ArrayList<>();StringBuilder description=new StringBuilder();paint.setTypeface(NORMAL);paint.setTextSize(font);float x=0,y=-paint.ascent()+font*.7f,line=ScriptText.lineAdvance(font,myanmar(group));
+            for(HistoryModel.Row row:group.rows){y+=row.leadingBreaks*line;if(row.leadingBreaks>0){description.append('\n');x=0;}
                 for(HistoryModel.Run run:HistoryModel.runs(row)){
                     List<TextOverlay.NativeTextToken> tokens;
                     try{tokens=TextOverlay.NativeTextToken.parse((run.italic?"@i":"")+run.text);}catch(IllegalArgumentException malformed){tokens=TextOverlay.NativeTextToken.parse((run.italic?"@i":"")+plain(run.text));}
-                    for(TextOverlay.NativeTextToken token:tokens){if(token.newline){description.append('\n');x=0;y+=font*1.65f;continue;}description.append(token.base);paint.setTypeface(token.italic?ITALIC:NORMAL);paint.setTextSize(font);float measured=paint.measureText(token.base);
+                    for(int index=0;index<tokens.size();index++){TextOverlay.NativeTextToken token=tokens.get(index);if(token.newline){description.append('\n');x=0;y+=line;continue;}paint.setTypeface(token.italic?ITALIC:NORMAL);paint.setTextSize(font);float measured=ScriptText.measure(paint,token.base,token.italic);
+                        if(token.splittable(measured,width)){tokens.remove(index);tokens.addAll(index,token.clusters());index--;continue;}
+                        if(token.soft&&x+measured>width)continue;
+                        description.append(token.base);
                         // History is a readable mobile reflow, with explicit LF/ruby intact.
-                        if(x>0&&x+measured>width){x=0;y+=font*1.65f;}paint.setTextSize(font*.45f);float rx=token.ruby.left(x,measured,paint.measureText(token.ruby.text),font/row.nativeFont),ry=y-font*1.05f+token.ruby.y*font/row.nativeFont;out.add(new Glyph(token,x,y,rx,ry,run.color,run.shadow));x+=measured;
+                        Glyph previous=out.isEmpty()?null:out.get(out.size()-1);boolean joined=previous!=null&&x>0&&previous.joins(token,y,run.color,run.shadow);
+                        if(joined)measured=ScriptText.advance(paint,previous.base,token.base,token.italic);
+                        if(x>0&&x+measured>width){x=0;y+=line;if(joined){joined=false;measured=ScriptText.measure(paint,token.base,token.italic);}}
+                        if(joined){out.set(out.size()-1,new Glyph(previous.base+token.base,"",previous.x,previous.y,previous.rx,previous.ry,run.color,run.shadow,token.italic));x+=measured;continue;}
+                        paint.setTextSize(font*.45f);float rx=token.ruby.left(x,measured,paint.measureText(token.ruby.text),font/row.nativeFont),ry=y-font*1.05f+token.ruby.y*font/row.nativeFont;out.add(new Glyph(token,x,y,rx,ry,run.color,run.shadow));x+=measured;
                     }
                 }
             }
-            glyphs=out.toArray(new Glyph[0]);height=Math.max(font*1.65f,y+font*.35f);caption=description.toString();
+            glyphs=out.toArray(new Glyph[0]);height=Math.max(line,y+font*.35f);caption=description.toString();
         }
+        private static boolean myanmar(HistoryModel.Group group){for(HistoryModel.Row row:group.rows)for(HistoryModel.Run run:HistoryModel.runs(row))if(ScriptText.hasMyanmar(run.text))return true;return false;}
         int first(float top){int lo=0,hi=glyphs.length;while(lo<hi){int mid=(lo+hi)>>>1;if(glyphs[mid].y<top)lo=mid+1;else hi=mid;}return lo;}
         private static String plain(String value){return value.replaceAll("<([^<>|]+)\\|[^<>]*>","$1").replaceAll("<[^>]*>","");}
     }
@@ -88,7 +99,7 @@ final class HistoryView extends SwipeDialog {
         void group(HistoryModel.Group value){if(group==value)return;group=value;layout=null;requestLayout();invalidate();}
         @Override protected void onMeasure(int widthSpec,int heightSpec){int width=Math.max(1,MeasureSpec.getSize(widthSpec));float font=18*getResources().getDisplayMetrics().scaledDensity;paint.setTextLocale(java.util.Locale.forLanguageTag(UiText.language()));String key=group==null?"":UiText.language()+":"+group.key+":"+width+":"+Float.floatToIntBits(font);layout=cache.get(key);if(layout==null&&group!=null){layout=new Layout(group,width,font,paint);cache.put(key,layout);}setContentDescription(layout==null?"":layout.caption);setMeasuredDimension(width,Math.max(1,(int)Math.ceil(layout==null?font*1.65:layout.height)));}
         @Override protected void onDraw(Canvas canvas){super.onDraw(canvas);if(layout==null)return;float font=18*getResources().getDisplayMetrics().scaledDensity;canvas.getClipBounds(clip);float lower=clip.top-font*1.5f,upper=clip.bottom+font*1.5f;boolean italic=false,styled=false;int color=0,shadow=0;paint.setTypeface(NORMAL);paint.setTextSize(font);
-            for(int i=layout.first(lower);i<layout.glyphs.length;i++){Glyph glyph=layout.glyphs[i];if(glyph.y>upper)break;if(italic!=glyph.italic){italic=glyph.italic;paint.setTypeface(italic?ITALIC:NORMAL);}if(!styled||color!=glyph.color||shadow!=glyph.shadow){styled=true;color=glyph.color;shadow=glyph.shadow;paint.setColor(color);paint.setShadowLayer(Math.max(1,font*.04f),0,font*.025f,shadow);}canvas.drawText(glyph.base,glyph.x,glyph.y,paint);if(!glyph.reading.isEmpty()){paint.setTextSize(font*.45f);canvas.drawText(glyph.reading,glyph.rx,glyph.ry,paint);paint.setTextSize(font);}}
+            for(int i=layout.first(lower);i<layout.glyphs.length;i++){Glyph glyph=layout.glyphs[i];if(glyph.y>upper)break;if(italic!=glyph.italic){italic=glyph.italic;paint.setTypeface(italic?ITALIC:NORMAL);}if(!styled||color!=glyph.color||shadow!=glyph.shadow){styled=true;color=glyph.color;shadow=glyph.shadow;paint.setColor(color);paint.setShadowLayer(Math.max(1,font*.04f),0,font*.025f,shadow);}ScriptText.draw(canvas,glyph.base,glyph.x,glyph.y,paint,glyph.italic);if(!glyph.reading.isEmpty()){paint.setTextSize(font*.45f);canvas.drawText(glyph.reading,glyph.rx,glyph.ry,paint);paint.setTextSize(font);}}
         }
     }
 }

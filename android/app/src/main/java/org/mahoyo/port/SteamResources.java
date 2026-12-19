@@ -12,10 +12,10 @@ import java.util.function.Consumer;
 final class SteamResources {
  static final String MARKER=".steam-ready";
  private final File root,source;private final LinkedHashMap<String,HfaIndex.Entry> entries;private final Map<String,String[]> recipes=new HashMap<>();
- private final JSONObject manifest;private final LinkedHashMap<String,HfaIndex.Entry> koreanEntries;private final boolean korean;
+ private final JSONObject manifest;private final LinkedHashMap<String,HfaIndex.Entry> koreanEntries;private final boolean korean;private final Map<String,File> myanmarImages;
  SteamResources(Context context,File root)throws Exception{
   this.root=root.getCanonicalFile();JSONObject ready=new JSONObject(new String(Files.readAllBytes(new File(root,MARKER).toPath()),StandardCharsets.UTF_8));if(ready.getInt("schema")!=1)throw new IOException("Unsupported Steam installation record");source=new File(ready.getString("source")).getCanonicalFile();entries=HfaIndex.directory(source);manifest=new JSONObject(new String(Files.readAllBytes(new File(root,"assets.json").toPath()),StandardCharsets.UTF_8));
-  korean=ready.has("patch");koreanEntries=korean?KoreanPatch.members(new File(ready.getString("patch")),entries.keySet()):new LinkedHashMap<>();
+  korean=ready.has("patch");koreanEntries=korean?KoreanPatch.members(new File(ready.getString("patch")),entries.keySet()):new LinkedHashMap<>();myanmarImages=korean?new HashMap<>():MyanmarPatch.images(this.root);
   SteamDerivedAssets.prepare(source,root,entries,korean?new File(ready.getString("patch")):null);
   JSONObject profile=new JSONObject(new String(read(new FileInputStream(new File(root,"meta/bitmap-recipes.json")),4*1024*1024),StandardCharsets.UTF_8));JSONArray rows=profile.getJSONArray("records");for(int i=0;i<rows.length();i++){JSONObject row=rows.getJSONObject(i);recipes.put(row.getString("key"),new String[]{row.getString("primary"),row.isNull("alias")?"":row.getString("alias")});}
  }
@@ -30,15 +30,18 @@ final class SteamResources {
  }
  JSONObject manifest(){return manifest;}
  Collection<String> imageFiles(){List<String> names=new ArrayList<>();for(String name:entries.keySet())if(name.endsWith(".mzp")||name.endsWith(".cbg"))names.add("images/"+name+".png");return names;}
- private String localize(String name,String language){java.util.regex.Matcher m=java.util.regex.Pattern.compile("_(ja|en|zc|zt)(?=[_.])").matcher(name);if(m.find()){String candidate=name.substring(0,m.start())+"_"+LanguagePolicy.suffix(language)+name.substring(m.end());if(entries.containsKey(candidate)||language.equals("ko")&&koreanEntries.containsKey(candidate))return candidate;}return name;}
+ private String localize(String name,String language){java.util.regex.Matcher m=java.util.regex.Pattern.compile("_(ja|en|zc|zt)(?=[_.])").matcher(name);if(m.find()){String candidate=name.substring(0,m.start())+"_"+LanguagePolicy.suffix(language)+name.substring(m.end());if(entries.containsKey(candidate)||language.equals("ko")&&koreanEntries.containsKey(candidate)||language.equals("my")&&myanmarImages.containsKey(candidate))return candidate;}return name;}
  private HfaIndex.Entry entry(String name,String language){HfaIndex.Entry override=language.equals("ko")?koreanEntries.get(name):null;return override!=null?override:entries.get(name);}
  GameAsset file(String requested,String language)throws IOException{
   String name=requested.toLowerCase(Locale.ROOT);
   if(name.startsWith("images/")&&name.endsWith(".png"))name=name.substring(7,name.length()-4);
   else if(name.startsWith("audio/")&&name.endsWith(".ogg"))name=name.substring(6,name.length()-4);
   else if(name.startsWith("video/"))name=name.substring(6);
-  if(name.startsWith("ko/"))name=name.substring(3);
-  name=localize(name,language);HfaIndex.Entry entry=entry(name,language);
+  if(name.startsWith("ko/")||name.startsWith("my/"))name=name.substring(3);
+  name=localize(name,language);
+  // Myanmar replacement images are loose PNGs of the original size, decoded by BitmapFactory.
+  if(language.equals("my")){File replacement=myanmarImages.get(name);if(replacement!=null&&replacement.isFile())return GameAsset.loose(replacement);}
+  HfaIndex.Entry entry=entry(name,language);
   if(entry==null){if(!AssetBounds.safe(requested))throw new IOException("Unsafe Steam resource path");File local=new File(root,requested).getCanonicalFile();if(!local.getPath().startsWith(root.getPath()+File.separator)||!local.isFile())throw new IOException("Missing Steam resource: "+requested);return GameAsset.loose(local);}
   if(name.endsWith(".mzp")){String[] recipe=recipes.get(name);if(recipe!=null){HfaIndex.Entry primary=entry(recipe[0],language);if(primary==null)throw new IOException("Native primary image missing");if(!recipe[1].isEmpty()){HfaIndex.Entry patch=entry(recipe[1],language);if(patch==null)throw new IOException("Native patch image missing");return GameAsset.composite(raw(primary),raw(patch));}return raw(primary);}}
   if(name.endsWith(".hw")){byte[] header=entry.prefix(68);if(HfaIndex.unsigned(header,0)!=64||header[4]!='h'||header[5]!='w'||header[64]!='O'||header[65]!='g'||header[66]!='g'||header[67]!='S'||HfaIndex.unsigned(header,8)!=entry.length-64)throw new IOException("Invalid HW audio wrapper");return raw(entry.slice(64,entry.length-64));}

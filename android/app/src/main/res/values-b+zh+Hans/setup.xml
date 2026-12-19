@@ -56,4 +56,9 @@
     <string name="setup_steam_installed">已从Steam安装</string>
     <string name="setup_patch_installed">韩语补丁已应用</string>
   <string name="setup_guard_instead">改用Steam令牌验证码</string>
+    <string name="setup_myanmar">应用缅甸语补丁 ZIP</string>
+    <string name="setup_myanmar_update">更新缅甸语补丁 ZIP</string>
+    <string name="setup_myanmar_info">请选择包含 manifest.json 和 script_text_my.ctd 的缅甸语（Unicode）补丁 ZIP。替换图片为可选。应用后可在 设置 → 语言 中选择缅甸语。</string>
+    <string name="setup_myanmar_applied">缅甸语补丁已应用。请在 设置 → 语言 中选择 မြန်မာ。导入更新的 ZIP 即可更新。</string>
+    <string name="setup_myanmar_vanilla_only">缅甸语补丁仅适用于标准 Steam 安装，不适用于韩文版。</string>
 </resources>

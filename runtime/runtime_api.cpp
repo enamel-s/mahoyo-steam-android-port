@@ -1996,7 +1996,7 @@ struct Runtime final:mahoyo::vm::Host {
     }
     void command(const std::string& type,const std::string& payload) {
         try {
-            if(type=="language"){if(!mahoyo::language::supported(languageAssets.edition(),payload))throw mahoyo::vm::Error("Language not available in this edition");pendingLanguage=payload;applyPendingLanguage();++version;return;}
+            if(type=="language"){if(!mahoyo::language::supported(languageAssets.edition(),payload)||(payload=="my"&&!languageAssets.hasMyanmar()))throw mahoyo::vm::Error("Language not available in this edition");pendingLanguage=payload;applyPendingLanguage();++version;return;}
             if(type=="particlesReady"){particleOverlays.acknowledge(version,payload,tick,paused);return;}
             notice.clear();
             if(type=="backupPrepare"||type=="progressImport"||type=="slotDeleted"){

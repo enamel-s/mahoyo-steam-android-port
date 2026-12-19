@@ -183,71 +183,95 @@ final class TextOverlay extends View {
         private static int nativeLong(String value,int index){while(index<value.length()&&" \t\n\r\f\u000b".indexOf(value.charAt(index))>=0)index++;boolean negative=index<value.length()&&value.charAt(index)=='-';if(index<value.length()&&(value.charAt(index)=='+'||negative))index++;long result=0,limit=negative?2147483648L:2147483647L;while(index<value.length()){char ch=value.charAt(index++);int digit=ch>='0'&&ch<='9'?ch-'0':ch>='０'&&ch<='９'?ch-'０':-1;if(digit<0)break;if(result>(limit-digit)/10)return negative?Integer.MIN_VALUE:Integer.MAX_VALUE;result=result*10+digit;}return (int)(negative?-result:result);}
     }
     static final class NativeTextToken {
-        final String base;final RubyReading ruby;final boolean newline,noWrap,italic;final Integer color;final int shadow;
-        NativeTextToken(String base,RubyReading ruby,boolean newline,boolean noWrap,boolean italic,Integer color,int shadow){this.base=base;this.ruby=ruby;this.newline=newline;this.noWrap=noWrap;this.italic=italic;this.color=color;this.shadow=shadow;}
+        final String base;final RubyReading ruby;final boolean newline,noWrap,italic,soft;final Integer color;final int shadow;
+        NativeTextToken(String base,RubyReading ruby,boolean newline,boolean noWrap,boolean italic,Integer color,int shadow){this(base,ruby,newline,noWrap,italic,color,shadow,false);}
+        // soft: whitespace between Myanmar words, dropped instead of wrapped at a line end.
+        NativeTextToken(String base,RubyReading ruby,boolean newline,boolean noWrap,boolean italic,Integer color,int shadow,boolean soft){this.base=base;this.ruby=ruby;this.newline=newline;this.noWrap=noWrap;this.italic=italic;this.color=color;this.shadow=shadow;this.soft=soft;}
+        /** Myanmar piece too wide for a line: fall back to syllable-cluster tokens with the same style. */
+        List<NativeTextToken> clusters(){ArrayList<NativeTextToken> out=new ArrayList<>();for(String part:ScriptText.clusters(base))out.add(new NativeTextToken(part,ruby,false,noWrap,italic,color,shadow,soft));return out;}
+        boolean splittable(float measured,float width){return measured>width&&ruby.text.isEmpty()&&!noWrap&&ScriptText.hasMyanmar(base)&&ScriptText.units(base)>1;}
         static boolean spacing(NativeTextToken token){if(token.base.isEmpty()||!token.ruby.text.isEmpty())return false;for(int at=0;at<token.base.length();){int cp=token.base.codePointAt(at);if(!Character.isWhitespace(cp)&&!Character.isSpaceChar(cp))return false;at+=Character.charCount(cp);}return true;}
         static boolean lineEndAfter(List<NativeTextToken> tokens,int index){int next=index+1;while(next<tokens.size()&&!tokens.get(next).newline&&(tokens.get(next).base.isEmpty()||spacing(tokens.get(next))))next++;return next==tokens.size()||tokens.get(next).newline;}
         static boolean hangingAt(List<NativeTextToken> tokens,int index){
             NativeTextToken token=tokens.get(index);String value=token.base;
-            if(!token.ruby.text.isEmpty()||value.codePointCount(0,value.length())!=1||!".,。、，．!?！？:;：；」』\"'”’)]}）］｝〉》】〕〗〙〛…‥".contains(value))return false;
+            if(!token.ruby.text.isEmpty()||value.codePointCount(0,value.length())!=1||!".,。、，．!?！？:;：；」』\"'”’)]}）］｝〉》】〕〗〙〛…‥၊။".contains(value))return false;
             return lineEndAfter(tokens,index);
         }
         static List<NativeTextToken> parse(String text){
             ArrayList<NativeTextToken> tokens=new ArrayList<>();boolean noWrap=false,italic=false;int index=0,shadow=0xff000000;Integer color=null;
+            // Plain text is buffered until the next control so Myanmar runs stay whole for shaping.
+            StringBuilder plain=new StringBuilder();
             while(index<text.length()){
                 char ch=text.charAt(index);
-                if(ch=='\n'){tokens.add(new NativeTextToken("",new RubyReading("",0,0),true,false,italic,color,shadow));noWrap=false;index++;continue;}
-                if(text.startsWith("@o",index)){noWrap=true;index+=2;continue;}
-                if(text.startsWith("@i",index)){italic=true;index+=2;continue;}
-                if(text.startsWith("@r",index)){italic=false;color=null;shadow=0xff000000;index+=2;continue;}
+                if(ch=='\n'){flush(tokens,plain,noWrap,italic,color,shadow);tokens.add(new NativeTextToken("",new RubyReading("",0,0),true,false,italic,color,shadow));noWrap=false;index++;continue;}
+                if(text.startsWith("@o",index)){flush(tokens,plain,noWrap,italic,color,shadow);noWrap=true;index+=2;continue;}
+                if(text.startsWith("@i",index)){flush(tokens,plain,noWrap,italic,color,shadow);italic=true;index+=2;continue;}
+                if(text.startsWith("@r",index)){flush(tokens,plain,noWrap,italic,color,shadow);italic=false;color=null;shadow=0xff000000;index+=2;continue;}
                 // Recognized native presentation commands never become literal glyphs.
-                if(text.startsWith("@z",index)){index+=2;continue;}
-                if(index+2<text.length()&&text.startsWith("@a",index)&&(text.charAt(index+2)=='1'||text.charAt(index+2)=='2')){index+=3;continue;}
+                if(text.startsWith("@z",index)){flush(tokens,plain,noWrap,italic,color,shadow);index+=2;continue;}
+                if(index+2<text.length()&&text.startsWith("@a",index)&&(text.charAt(index+2)=='1'||text.charAt(index+2)=='2')){flush(tokens,plain,noWrap,italic,color,shadow);index+=3;continue;}
                 if(index+2<text.length()&&text.startsWith("@c",index)&&text.charAt(index+2)>='0'&&text.charAt(index+2)<='9'){
+                    flush(tokens,plain,noWrap,italic,color,shadow);
                     int value=text.charAt(index+2)-'0';if(value<=4)color=value==0?0xffffffff:value==1?0xffff0000:0xff646464;
                     if(value==0||value>=5)shadow=value==5?0xff002142:value==6?0xffff0000:0xff000000;
                     index+=3;continue;
                 }
                 int close=ch=='<'?text.indexOf('>',index):-1,split=close>index?text.indexOf('|',index):-1;
-                String base;RubyReading ruby=new RubyReading("",0,0);
                 if(split>index&&split<close){
+                    flush(tokens,plain,noWrap,italic,color,shadow);
                     // The native compiler turns raw ruby into <rREADING>BASE</r>
                     // without recursively compiling raw @i in BASE or READING.
-                    base=text.substring(index+1,split);ruby=RubyReading.parse(text.substring(split+1,close));index=close+1;
+                    String base=text.substring(index+1,split);RubyReading ruby=RubyReading.parse(text.substring(split+1,close));index=close+1;
                     if(base.indexOf('\n')>=0)throw new IllegalArgumentException("Unsupported native ruby base with explicit newline");
                     if(base.contains("@o")){base=base.replace("@o","");noWrap=true;}
-                }else{
-                    if(close>index){String tag=text.substring(index+1,close).toLowerCase(Locale.ROOT);
-                        if(tag.startsWith("/i")){italic=false;index=close+1;continue;}
-                        if(tag.startsWith("i")){italic=true;index=close+1;continue;}
-                        if(tag.startsWith("fr")){italic=false;color=null;shadow=0xff000000;index=close+1;continue;}
-                    }
-                    int end=index+Character.charCount(text.codePointAt(index));base=text.substring(index,end);index=end;
+                    tokens.add(new NativeTextToken(base,ruby,false,noWrap,italic,color,shadow));
+                    continue;
                 }
-                tokens.add(new NativeTextToken(base,ruby,false,noWrap,italic,color,shadow));
+                if(close>index){String tag=text.substring(index+1,close).toLowerCase(Locale.ROOT);
+                    if(tag.startsWith("/i")){flush(tokens,plain,noWrap,italic,color,shadow);italic=false;index=close+1;continue;}
+                    if(tag.startsWith("i")){flush(tokens,plain,noWrap,italic,color,shadow);italic=true;index=close+1;continue;}
+                    if(tag.startsWith("fr")){flush(tokens,plain,noWrap,italic,color,shadow);italic=false;color=null;shadow=0xff000000;index=close+1;continue;}
+                }
+                int end=index+Character.charCount(text.codePointAt(index));plain.append(text,index,end);index=end;
             }
+            flush(tokens,plain,noWrap,italic,color,shadow);
             return tokens;
+        }
+        /** Non-Myanmar text keeps one token per character; Myanmar runs become unbreakable pieces. */
+        private static void flush(List<NativeTextToken> tokens,StringBuilder plain,boolean noWrap,boolean italic,Integer color,int shadow){
+            if(plain.length()==0)return;String run=plain.toString();plain.setLength(0);RubyReading none=new RubyReading("",0,0);
+            // Clusters equal code points here, except zero-width joiners/ZWSP stay with their neighbour.
+            if(!ScriptText.hasMyanmar(run)){for(String cluster:ScriptText.clusters(run))tokens.add(new NativeTextToken(cluster,none,false,noWrap,italic,color,shadow));return;}
+            for(String piece:ScriptText.pieces(run))tokens.add(new NativeTextToken(piece,none,false,noWrap,italic,color,shadow,ScriptText.blank(piece)));
         }
     }
     private static final class Glyph {
         final String base,reading;final int start,count;final float x,y,rubyX,rubyY;final boolean italic;final Integer color;final int shadow;
-        Glyph(String base,String reading,int start,float x,float y,float rubyX,float rubyY,boolean italic,Integer color,int shadow){this.color=color;this.shadow=shadow;this.italic=italic;this.base=base;this.reading=reading;this.start=start;count=base.codePointCount(0,base.length());this.x=x;this.y=y;this.rubyX=rubyX;this.rubyY=rubyY;}
+        Glyph(String base,String reading,int start,float x,float y,float rubyX,float rubyY,boolean italic,Integer color,int shadow){this.color=color;this.shadow=shadow;this.italic=italic;this.base=base;this.reading=reading;this.start=start;count=ScriptText.units(base);this.x=x;this.y=y;this.rubyX=rubyX;this.rubyY=rubyY;}
     }
     private static final class Paragraph {
         final Glyph[] glyphs;final float top,height,firstBaseline,rubyTop,rightEdge;final int color,characters;
-        Paragraph(String text,float top,float width,float font,float nativeFont,int color,TextPaint paint){this.top=top;this.color=color;ArrayList<Glyph> glyphs=new ArrayList<>();paint.setTypeface(NORMAL_FACE);paint.setTextSize(font);float x=0,first=-paint.ascent()+font*.65f,y=first;int characters=0;
+        Paragraph(String text,float top,float width,float font,float nativeFont,int color,TextPaint paint){this.top=top;this.color=color;ArrayList<Glyph> glyphs=new ArrayList<>();paint.setTypeface(NORMAL_FACE);paint.setTextSize(font);float x=0,first=-paint.ascent()+font*.65f,y=first,line=ScriptText.lineAdvance(font,ScriptText.hasMyanmar(text));int characters=0;
             // Panel offsets adapt native raster pixels to the independently sized mobile font.
             float offsetScale=font/nativeFont,readingTop=Float.POSITIVE_INFINITY,inkRight=width;Rect readingBounds=new Rect();List<NativeTextToken> tokens=NativeTextToken.parse(text);
-            for(int index=0;index<tokens.size();index++){NativeTextToken token=tokens.get(index);if(token.newline){x=0;y+=font*1.65f;continue;}String base=token.base,reading=token.ruby.text;
+            for(int index=0;index<tokens.size();index++){NativeTextToken token=tokens.get(index);if(token.newline){x=0;y+=line;continue;}String base=token.base,reading=token.ruby.text;
                 // Invisible source padding must not wrap punctuation or become the wait cursor's anchor.
-                if(NativeTextToken.spacing(token)&&NativeTextToken.lineEndAfter(tokens,index)){characters+=base.codePointCount(0,base.length());continue;}
-                paint.setTypeface(token.italic?ITALIC_FACE:NORMAL_FACE);float measured=paint.measureText(base);boolean hanging=x>0&&x<=width+.01f&&NativeTextToken.hangingAt(tokens,index);
-                if(!token.noWrap&&x+measured>width&&x>0&&!hanging){x=0;y+=font*1.65f;}
+                if(NativeTextToken.spacing(token)&&NativeTextToken.lineEndAfter(tokens,index)){characters+=ScriptText.units(base);continue;}
+                paint.setTypeface(token.italic?ITALIC_FACE:NORMAL_FACE);float measured=ScriptText.measure(paint,base,token.italic);
+                if(token.splittable(measured,width)){tokens.remove(index);tokens.addAll(index,token.clusters());index--;continue;}
+                if(token.soft&&x+measured>width){characters+=ScriptText.units(base);continue;}
+                Glyph previous=glyphs.isEmpty()?null:glyphs.get(glyphs.size()-1);
+                boolean joined=previous!=null&&x>0&&previous.y==y&&previous.start+previous.count==characters&&previous.reading.isEmpty()&&reading.isEmpty()&&previous.italic==token.italic&&Objects.equals(previous.color,token.color)&&previous.shadow==token.shadow&&ScriptText.continues(previous.base,base,token.soft);
+                if(joined)measured=ScriptText.advance(paint,previous.base,base,token.italic);
+                boolean hanging=x>0&&x<=width+.01f&&NativeTextToken.hangingAt(tokens,index);
+                if(!token.noWrap&&x+measured>width&&x>0&&!hanging){x=0;y+=line;if(joined){joined=false;measured=ScriptText.measure(paint,base,token.italic);}}
                 if(hanging&&x+measured>width)inkRight=Math.max(inkRight,x+measured+Math.max(1,font*.065f)/2+1);
                 paint.setTextSize(font*.45f);float rubyX=token.ruby.left(x,measured,paint.measureText(reading),offsetScale),rubyY=y-font*1.05f+token.ruby.y*offsetScale;
                 if(!reading.isEmpty()){paint.getTextBounds(reading,0,reading.length(),readingBounds);float inkTop=Math.min(paint.getFontMetrics().top,readingBounds.top);readingTop=Math.min(readingTop,rubyY+inkTop-Math.max(1,paint.getTextSize()*.065f)/2-1);}
-                paint.setTextSize(font);Glyph glyph=new Glyph(base,reading,characters,x,y,rubyX,rubyY,token.italic,token.color,token.shadow);glyphs.add(glyph);characters+=glyph.count;x+=measured;}
-            this.glyphs=glyphs.toArray(new Glyph[0]);this.characters=characters;firstBaseline=first;rubyTop=readingTop;rightEdge=inkRight;height=text.isEmpty()?0:y-first+font*1.65f;}
+                paint.setTextSize(font);
+                if(joined){glyphs.set(glyphs.size()-1,new Glyph(previous.base+base,"",previous.start,previous.x,previous.y,previous.rubyX,previous.rubyY,token.italic,token.color,token.shadow));characters+=ScriptText.units(base);x+=measured;continue;}
+                Glyph glyph=new Glyph(base,reading,characters,x,y,rubyX,rubyY,token.italic,token.color,token.shadow);glyphs.add(glyph);characters+=glyph.count;x+=measured;}
+            this.glyphs=glyphs.toArray(new Glyph[0]);this.characters=characters;firstBaseline=first;rubyTop=readingTop;rightEdge=inkRight;height=text.isEmpty()?0:y-first+line;}
         int firstLine(float y){int lo=0,hi=glyphs.length;while(lo<hi){int mid=(lo+hi)>>>1;if(glyphs[mid].y<y)lo=mid+1;else hi=mid;}return lo;}
     }
     private static final class PanelLayout {
@@ -304,8 +328,8 @@ final class TextOverlay extends View {
         float lower=scroll-font,upper=scroll+viewport.panel.height()-2*padding+font*1.1f;
         for(int i=0;i<layout.paragraphs.length;i++){Paragraph paragraph=layout.paragraphs[i];if(paragraph.top+paragraph.height<lower||paragraph.top>upper)continue;float alpha=(float)scene.texts.get(i).optDouble("alpha",1);if(alpha<=0)continue;int visible=scene.texts.get(i).optInt("visibleCharacters",Integer.MAX_VALUE);style(false);paint.setTextSize(font);paint.setColor(multiplyAlpha(paragraph.color,alpha));paint.clearShadowLayer();
             float first=cleanTop?Math.max(lower,scroll-paint.ascent()):lower;
-            for(int j=paragraph.firstLine(first-paragraph.top);j<paragraph.glyphs.length;j++){Glyph glyph=paragraph.glyphs[j];if(paragraph.top+glyph.y>upper)break;int count=Math.min(glyph.count,Math.max(0,visible-glyph.start));if(count<=0)continue;style(glyph.italic);outlineColor=glyph.shadow;paint.setColor(multiplyAlpha(glyph.color==null?paragraph.color:glyph.color,alpha*(glyph.start<scene.texts.get(i).optInt("activeFrom",0)?.45f:1)));outlined(canvas,visiblePrefix(glyph.base,count),glyph.x,paragraph.top+glyph.y);if(!glyph.reading.isEmpty()){paint.setTextSize(font*.45f);int reading=rubyVisibleCharacters(count,glyph.count,glyph.reading.codePointCount(0,glyph.reading.length()));if(reading>0)outlined(canvas,visiblePrefix(glyph.reading,reading),glyph.rubyX,paragraph.top+glyph.rubyY);paint.setTextSize(font);}}
-            if(scene.texts.get(i).optBoolean("cursor",false)&&paragraph.glyphs.length>0){Glyph last=paragraph.glyphs[paragraph.glyphs.length-1];style(last.italic);DialogueArt.cursor(canvas,last.x+paint.measureText(last.base),paragraph.top+last.y,font,layout.width,alpha,stationary);}}
+            for(int j=paragraph.firstLine(first-paragraph.top);j<paragraph.glyphs.length;j++){Glyph glyph=paragraph.glyphs[j];if(paragraph.top+glyph.y>upper)break;int count=Math.min(glyph.count,Math.max(0,visible-glyph.start));if(count<=0)continue;style(glyph.italic);outlineColor=glyph.shadow;paint.setColor(multiplyAlpha(glyph.color==null?paragraph.color:glyph.color,alpha*(glyph.start<scene.texts.get(i).optInt("activeFrom",0)?.45f:1)));outlined(canvas,visiblePrefix(glyph.base,count),glyph.x,paragraph.top+glyph.y);if(!glyph.reading.isEmpty()){paint.setTextSize(font*.45f);int reading=rubyVisibleCharacters(count,glyph.count,ScriptText.units(glyph.reading));if(reading>0)outlined(canvas,visiblePrefix(glyph.reading,reading),glyph.rubyX,paragraph.top+glyph.rubyY);paint.setTextSize(font);}}
+            if(scene.texts.get(i).optBoolean("cursor",false)&&paragraph.glyphs.length>0){Glyph last=paragraph.glyphs[paragraph.glyphs.length-1];style(last.italic);DialogueArt.cursor(canvas,last.x+ScriptText.measure(paint,last.base,last.italic),paragraph.top+last.y,font,layout.width,alpha,stationary);}}
         canvas.restore();float available=viewport.panel.height()-2*padding,maximum=Math.max(0,layout.visibleHeight(scene)-available);if(maximum>1){float thumb=Math.max(font*.5f,available*available/(available+maximum)),top=viewport.panel.top+padding+(available-thumb)*scroll/maximum,left=viewport.panel.right-padding*.35f;paint.clearShadowLayer();paint.setColor(0x996c8878);canvas.drawRoundRect(left,top,left+Math.max(2,font*.07f),top+thumb,font*.035f,font*.035f,paint);}}
     private final LinkedHashMap<String,Paragraph> fullLayouts=new LinkedHashMap<>(8,.75f,true);
     private void drawFullParagraph(Canvas canvas,String text,float width,float height,float nativeFont,int visible,int activeFrom,boolean cursor,float alpha,boolean animated){
@@ -314,24 +338,25 @@ final class TextOverlay extends View {
         paint.setTypeface(NORMAL_FACE);italicFace=false;paint.setTextSize(font);float tail=0;for(Glyph glyph:paragraph.glyphs)if(visible>glyph.start)tail=glyph.y-font*.2f+font*.25f;float offset=Math.max(0,tail-height);canvas.save();
         // Ruby ink and its outline can extend above the body box; keep the body baseline unchanged.
         canvas.clipRect(0,Math.min(0,paragraph.rubyTop-font*.2f),paragraph.rightEdge+(cursor?font*.70f:0),height);canvas.translate(0,-offset-font*.2f);
-        for(Glyph glyph:paragraph.glyphs){int count=Math.min(glyph.count,Math.max(0,visible-glyph.start));if(count<=0)break;if(glyph.y-offset<-font||glyph.y-offset>height+font)continue;style(glyph.italic);outlineColor=glyph.shadow;paint.setColor(multiplyAlpha(glyph.color==null?fill:multiplyAlpha(glyph.color,alpha),glyph.start<activeFrom?.45f:1));outlined(canvas,visiblePrefix(glyph.base,count),glyph.x,glyph.y);if(!glyph.reading.isEmpty()){paint.setTextSize(font*.45f);int reading=rubyVisibleCharacters(count,glyph.count,glyph.reading.codePointCount(0,glyph.reading.length()));if(reading>0)outlined(canvas,visiblePrefix(glyph.reading,reading),glyph.rubyX,glyph.rubyY);paint.setTextSize(font);}}
-        if(cursor&&paragraph.glyphs.length>0){Glyph last=paragraph.glyphs[paragraph.glyphs.length-1];style(last.italic);DialogueArt.cursor(canvas,last.x+paint.measureText(last.base),last.y,font,width,alpha,animated);}canvas.restore();paint.setColor(fill);
+        for(Glyph glyph:paragraph.glyphs){int count=Math.min(glyph.count,Math.max(0,visible-glyph.start));if(count<=0)break;if(glyph.y-offset<-font||glyph.y-offset>height+font)continue;style(glyph.italic);outlineColor=glyph.shadow;paint.setColor(multiplyAlpha(glyph.color==null?fill:multiplyAlpha(glyph.color,alpha),glyph.start<activeFrom?.45f:1));outlined(canvas,visiblePrefix(glyph.base,count),glyph.x,glyph.y);if(!glyph.reading.isEmpty()){paint.setTextSize(font*.45f);int reading=rubyVisibleCharacters(count,glyph.count,ScriptText.units(glyph.reading));if(reading>0)outlined(canvas,visiblePrefix(glyph.reading,reading),glyph.rubyX,glyph.rubyY);paint.setTextSize(font);}}
+        if(cursor&&paragraph.glyphs.length>0){Glyph last=paragraph.glyphs[paragraph.glyphs.length-1];style(last.italic);DialogueArt.cursor(canvas,last.x+ScriptText.measure(paint,last.base,last.italic),last.y,font,width,alpha,animated);}canvas.restore();paint.setColor(fill);
     }
     private int outlineColor=0xff000000;
     private void outlined(Canvas canvas,String value,float x,float y){
-        int fill=paint.getColor();paint.clearShadowLayer();paint.setStyle(Paint.Style.STROKE);paint.setStrokeJoin(Paint.Join.ROUND);paint.setStrokeWidth(Math.max(1,paint.getTextSize()*.065f));paint.setColor((fill&0xff000000)|(outlineColor&0xffffff));canvas.drawText(value,x,y,paint);paint.setStyle(Paint.Style.FILL);paint.setColor(fill);canvas.drawText(value,x,y,paint);
+        int fill=paint.getColor();paint.clearShadowLayer();paint.setStyle(Paint.Style.STROKE);paint.setStrokeJoin(Paint.Join.ROUND);paint.setStrokeWidth(Math.max(1,paint.getTextSize()*.065f));paint.setColor((fill&0xff000000)|(outlineColor&0xffffff));ScriptText.draw(canvas,value,x,y,paint,italicFace);paint.setStyle(Paint.Style.FILL);paint.setColor(fill);ScriptText.draw(canvas,value,x,y,paint,italicFace);
     }
     private void drawRuby(Canvas canvas,String text,float width,int visibleCharacters){drawRuby(canvas,text,width,visibleCharacters,0);}
     private void drawRuby(Canvas canvas,String text,float width,int visibleCharacters,int activeFrom){float font=paint.getTextSize(),x=0,baseline=-paint.ascent()+font*.45f;int remaining=Math.max(0,visibleCharacters),index=0,fill=paint.getColor();for(NativeTextToken token:NativeTextToken.parse(text)){
         if(token.newline){x=0;baseline+=font*1.65f;continue;}String base=token.base,reading=token.ruby.text;
-        style(token.italic);float measured=paint.measureText(base);if(!token.noWrap&&x+measured>width&&x>0){x=0;baseline+=font*1.65f;}
-        int baseCharacters=base.codePointCount(0,base.length()),visibleBase=Math.min(remaining,baseCharacters);outlineColor=token.shadow;paint.setColor(multiplyAlpha(token.color==null?fill:multiplyAlpha(token.color,(fill>>>24)/255f),index<activeFrom?.45f:1));
+        style(token.italic);float measured=ScriptText.measure(paint,base,token.italic);if(!token.noWrap&&x+measured>width&&x>0){x=0;baseline+=font*1.65f;}
+        int baseCharacters=ScriptText.units(base),visibleBase=Math.min(remaining,baseCharacters);outlineColor=token.shadow;paint.setColor(multiplyAlpha(token.color==null?fill:multiplyAlpha(token.color,(fill>>>24)/255f),index<activeFrom?.45f:1));
         if(visibleBase>0)outlined(canvas,visiblePrefix(base,visibleBase),x,baseline);
-        if(!reading.isEmpty()){paint.setTextSize(font*.45f);float rubyWidth=paint.measureText(reading);int visibleReading=rubyVisibleCharacters(visibleBase,baseCharacters,reading.codePointCount(0,reading.length()));if(visibleReading>0)outlined(canvas,visiblePrefix(reading,visibleReading),token.ruby.left(x,measured,rubyWidth,rubyOffsetScale),baseline-font*1.05f+token.ruby.y*rubyOffsetScale);paint.setTextSize(font);}remaining=Math.max(0,remaining-baseCharacters);index+=baseCharacters;x+=measured;
+        if(!reading.isEmpty()){paint.setTextSize(font*.45f);float rubyWidth=paint.measureText(reading);int visibleReading=rubyVisibleCharacters(visibleBase,baseCharacters,ScriptText.units(reading));if(visibleReading>0)outlined(canvas,visiblePrefix(reading,visibleReading),token.ruby.left(x,measured,rubyWidth,rubyOffsetScale),baseline-font*1.05f+token.ruby.y*rubyOffsetScale);paint.setTextSize(font);}remaining=Math.max(0,remaining-baseCharacters);index+=baseCharacters;x+=measured;
     }tailX=x;tailBaseline=baseline;paint.setColor(fill);}
 
     }
-    static String visiblePrefix(String value,int characters){int count=value.codePointCount(0,value.length());if(characters>=count)return value;if(characters<=0)return "";return value.substring(0,value.offsetByCodePoints(0,characters));}
+    // Reveal units: code points, or whole Myanmar syllable clusters (see ScriptText/runtime text.cpp).
+    static String visiblePrefix(String value,int characters){return ScriptText.prefix(value,characters);}
     static int rubyVisibleCharacters(int visibleBase,int totalBase,int readingCharacters){if(visibleBase<=0||totalBase<=0||readingCharacters<=0)return 0;if(visibleBase>=totalBase)return readingCharacters;return (int)(((long)visibleBase*readingCharacters+totalBase-1)/totalBase);}
     static int multiplyAlpha(int color,float alpha){if(!Float.isFinite(alpha))throw new IllegalArgumentException("Non-finite text opacity");int a=Math.round((color>>>24)*Math.max(0,Math.min(1,alpha)));return (color&0xffffff)|(a<<24);}
     private static int color(Object value,int fallback){try{if(value instanceof Number){int c=((Number)value).intValue();return (c&0xff000000)==0?c|0xff000000:c;}if(value instanceof String)return Color.parseColor((String)value);}catch(IllegalArgumentException ignored){}return fallback;}
