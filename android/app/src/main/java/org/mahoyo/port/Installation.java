@@ -60,5 +60,5 @@ final class Installation {
   JSONObject active=InstallationRecord.activate(record,root.getName(),edition);save(active);syncLanguage(active);
   try{JSONObject pending=downloadRecord(),marker=new JSONObject(new String(Files.readAllBytes(new File(root,SteamResources.MARKER).toPath()),StandardCharsets.UTF_8));String completed=new File(marker.getString("source")).getCanonicalFile().getName();if(pending!=null&&completed.equals(pending.optString("source")))downloadFile().delete();}catch(Exception ignored){/* A stale pointer still cannot select active files on the next attempt. */}
  }}
- void syncLanguage(JSONObject record){String edition=record.optString("edition","vanilla");context.getSharedPreferences("installation",Context.MODE_PRIVATE).edit().putString("activeEdition",edition).commit();}
+ void syncLanguage(JSONObject record){String edition=record.optString("edition","vanilla");boolean myanmar=false;if(edition.equals("vanilla")&&record.has("root"))try{myanmar=MyanmarPatch.installed(dataRoot(record));}catch(Exception ignored){}context.getSharedPreferences("installation",Context.MODE_PRIVATE).edit().putString("activeEdition",edition).putBoolean("myanmar",myanmar).commit();}
 }

@@ -28,6 +28,13 @@ check(Arrays.equals(LanguagePolicy.labels(false),new String[]{"Auto","日","En",
 check(LanguagePolicy.koreanPackage("org.mahoyo.port.kr"));check(!LanguagePolicy.koreanPackage("org.mahoyo.port"));
 try{LanguagePolicy.koreanPackage("org.other");throw new AssertionError();}catch(IllegalArgumentException expected){checks++;}
 check(LanguagePolicy.slot("ko")==1&&LanguagePolicy.suffix("ko").equals("en"));check(LanguagePolicy.slot("zh-Hans")==2&&LanguagePolicy.suffix("zh-Hant").equals("zt"));
+// Myanmar: vanilla-only overlay language, offered once imported, English script slot.
+Locale burmese=Locale.forLanguageTag("my");
+check(Arrays.equals(LanguagePolicy.choices(false,true),new String[]{"auto","ja","en","zh-Hans","zh-Hant","my"}));check(Arrays.equals(LanguagePolicy.choices(true,true),LanguagePolicy.choices(true)));
+check(LanguagePolicy.labels(false,true).length==6&&LanguagePolicy.labels(false,true)[5].equals("\u1019\u103c\u1014\u103a\u1019\u102c"));
+check(LanguagePolicy.resolve(false,true,"auto",burmese).equals("my"));check(LanguagePolicy.resolve(false,false,"auto",burmese).equals("en"));check(LanguagePolicy.resolve(true,true,"auto",burmese).equals("ko"));
+check(LanguagePolicy.preference(false,false,"my").equals("auto"));check(LanguagePolicy.preference(false,true,"my").equals("my"));check(LanguagePolicy.resolve(false,false,"my",Locale.FRENCH).equals("en"));
+check(LanguagePolicy.slot("my")==1&&LanguagePolicy.suffix("my").equals("en"));
 System.out.println(checks+" production language policy checks passed");}}
 ''', encoding='utf-8')
     jdk = Path(os.environ.get('JAVA_HOME', '')) / 'bin'

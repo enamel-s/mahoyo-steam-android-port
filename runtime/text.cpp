@@ -22,6 +22,41 @@ StyleControl inlineStyle(const std::string& input,size_t at){
     if(tag.compare(0,2,"/i")==0||tag.compare(0,2,"fr")==0)return {close+1,0};
     return {at,-1};
 }
+// Myanmar combining marks (General_Category Mn/Mc, Unicode 15.1) plus variation selectors.
+// Keep identical to ScriptText.MARKS on the Android side.
+constexpr uint32_t MyanmarMarks[][2]={{0x102B,0x103E},{0x1056,0x1059},{0x105E,0x1060},{0x1062,0x1064},{0x1067,0x106D},{0x1071,0x1074},{0x1082,0x108D},{0x108F,0x108F},{0x109A,0x109D},{0xA9E5,0xA9E5},{0xAA7B,0xAA7D},{0xFE00,0xFE0F}};
+// Decode one scalar; a stray continuation byte reports 0 (never a glyph, as before).
+uint32_t decodeScalar(const std::string& input,size_t at,size_t end,size_t& length){
+    const auto lead=static_cast<unsigned char>(input[at]);
+    if(lead<0x80){length=1;return lead;}
+    if((lead&0xc0)==0x80){length=1;return 0;}
+    const size_t need=lead>=0xf0?4:lead>=0xe0?3:2;uint32_t value=lead&(need==4?0x07:need==3?0x0f:0x1f);length=1;
+    while(length<need&&at+length<end&&(static_cast<unsigned char>(input[at+length])&0xc0)==0x80){value=(value<<6)|(static_cast<unsigned char>(input[at+length])&0x3f);++length;}
+    return value;
+}
+}
+bool myanmarMark(uint32_t scalar){
+    for(const auto& range:MyanmarMarks)if(scalar>=range[0]&&scalar<=range[1])return true;
+    return false;
+}
+bool myanmarLetter(uint32_t scalar){
+    const bool block=(scalar>=0x1000&&scalar<=0x109F)||(scalar>=0xA9E0&&scalar<=0xA9FF)||(scalar>=0xAA60&&scalar<=0xAA7F);
+    return block&&!myanmarMark(scalar);
+}
+bool RevealUnits::feed(uint32_t scalar){
+    if(scalar==0x200B||scalar==0xFEFF)return false; // Zero-width break hints never take reveal time.
+    if(scalar==0x200C||scalar==0x200D||myanmarMark(scalar)){
+        if(scalar==0x1039)joinNext_=true; // Virama stacks the next consonant into this cluster.
+        if(started_)return false;
+        started_=true;++count_;return true; // A leading orphan mark still needs one step.
+    }
+    if(joinNext_&&myanmarLetter(scalar)){joinNext_=false;return false;}
+    joinNext_=false;started_=true;++count_;return true;
+}
+size_t RevealUnits::count(const std::string& input){
+    RevealUnits units;
+    for(size_t at=0;at<input.size();){size_t length=1;const auto scalar=decodeScalar(input,at,input.size(),length);if((static_cast<unsigned char>(input[at])&0xc0)!=0x80)units.feed(scalar);at+=length;}
+    return units.total();
 }
 std::string normalizeCtdLine(std::string input){
     std::replace(input.begin(),input.end(),'^','\n');return input;
@@ -70,17 +105,21 @@ std::string compactDialogueSpacing(const std::string& input,const std::string& p
     return result;
 }
 size_t visibleLength(const std::string& input){
-    auto scalars=[&](size_t from,size_t to){size_t n=0;for(size_t i=from;i<to;++i){if(i+1<to&&input.compare(i,2,"@o")==0){++i;continue;}if(input[i]!='\n'&&(static_cast<unsigned char>(input[i])&0xc0)!=0x80)++n;}return n;};
-    size_t count=0,at=0;
+    // Units follow ScriptText on Android: one per scalar, except Myanmar syllable
+    // clusters (marks, joiners and virama-stacked consonants) form a single unit.
+    // Cluster state resets at every control, ruby group and LF, as Android tokens do.
+    auto scalars=[&](size_t from,size_t to){RevealUnits units;for(size_t i=from;i<to;){if(i+1<to&&input.compare(i,2,"@o")==0){i+=2;continue;}if(input[i]=='\n'){units.reset();++i;continue;}size_t length=1;const auto scalar=decodeScalar(input,i,to,length);if((static_cast<unsigned char>(input[i])&0xc0)!=0x80)units.feed(scalar);i+=length;}return units.total();};
+    size_t count=0,at=0;RevealUnits plain;
     while(at<input.size()){
-        if(input.compare(at,2,"@o")==0){at+=2;continue;}
-        const auto style=inlineStyle(input,at);if(style.end!=at){at=style.end;continue;}
+        if(input.compare(at,2,"@o")==0){count+=plain.total();plain=RevealUnits();at+=2;continue;}
+        const auto style=inlineStyle(input,at);if(style.end!=at){count+=plain.total();plain=RevealUnits();at=style.end;continue;}
         auto close=input[at]=='<'?input.find('>',at):std::string::npos;
         auto split=close!=std::string::npos?input.find('|',at):std::string::npos;
-        if(split!=std::string::npos&&split<close){count+=scalars(at+1,split);at=close+1;}
-        else{if(input[at]!='\n'&&(static_cast<unsigned char>(input[at])&0xc0)!=0x80)++count;++at;}
+        if(split!=std::string::npos&&split<close){count+=plain.total();plain=RevealUnits();count+=scalars(at+1,split);at=close+1;}
+        else if(input[at]=='\n'){count+=plain.total();plain=RevealUnits();++at;}
+        else{size_t length=1;const auto scalar=decodeScalar(input,at,input.size(),length);if((static_cast<unsigned char>(input[at])&0xc0)!=0x80)plain.feed(scalar);at+=length;}
     }
-    return count;
+    return count+plain.total();
 }
 bool endingItalic(const std::string& input,bool initialItalic){
     bool italic=initialItalic;size_t at=0;

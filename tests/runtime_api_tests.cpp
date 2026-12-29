@@ -116,7 +116,7 @@ struct Fixture {
     //Old local-waveform tests choose a phase, rather than test a long stalled
     //frame. Reach that phase with real bounded frames after the native50ms cap
     //was restored. Coarse scheduler tests deliberately call command directly.
-    std::string pulseTick(const char* payload){const auto target=std::stoull(payload);if(!testPlatformAnchor||target<testPlatformLast)return command("tick",payload);std::string state;do{auto next=std::min(target,testPlatformLast+uint64_t(50));state=command("tick",std::to_string(next).c_str());}while(testPlatformLast<target);return state;}
+    std::string pulseTick(const char* payload){const auto target=std::stoull(payload);if(!testPlatformAnchor||target<testPlatformLast)return command("tick",payload);std::string state;do{auto next=std::min<uint64_t>(target,testPlatformLast+uint64_t(50));state=command("tick",std::to_string(next).c_str());}while(testPlatformLast<target);return state;}
     std::string firstComplete(){command("action","start");command("tick","1000");auto state=command("tick","1500");check(waiting(state,"input")&&!boolean(state,"revealing")&&number(state,"nextTickMs")==0,"first paragraph reaches idle input wait");return state;}
 };
 static Program appendProgram(){Program program;program.dialogue(0);program.op(0x142);program.dialogue(1);program.op(0xf4);return program;}

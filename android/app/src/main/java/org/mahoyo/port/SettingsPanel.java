@@ -82,6 +82,7 @@ final class SettingsPanel extends LinearLayout {
             typography("전체화면 배경 농도","fullscreenDimPercent",0,100,prefs.fullscreenDimPercent());
             TextView dimHint=label("0%는 검정 배경을 끕니다. 글자와 장식은 유지됩니다.",13);dimHint.setTextColor(0xffa7b9d0);dimHint.setPadding(0,0,0,dp(10));content.addView(dimHint);
             typography("글자 크기","fontPercent",75,150,prefs.fontPercent());typography("좌우 여백","marginPercent",0,160,prefs.marginPercent());
+            font(ReaderFonts.Slot.MAIN);if(!GameLanguage.korean(getContext()))font(ReaderFonts.Slot.MYANMAR);
             TextView hint=label("화면비가 바뀌어도 진행은 유지됩니다. 두 손가락 탭으로 메뉴를 표시하거나 숨길 수 있습니다.",14);hint.setTextColor(0xffa7b9d0);hint.setPadding(0,dp(18),0,dp(18));content.addView(hint);
         }else if(tab==1){
             language();textSpeed();autoDelay();
@@ -100,14 +101,32 @@ final class SettingsPanel extends LinearLayout {
         Button reset=button(UiText.key(getContext(),"update_reset"));reset.setOnClickListener(v->{AppUpdates.reset(getContext());automatic.setChecked(true);Toast.makeText(getContext(),UiText.key(getContext(),"update_reset_done"),Toast.LENGTH_SHORT).show();});card.addView(reset,new LinearLayout.LayoutParams(-1,dp(46)));
     }
     private void language(){
-        String[] values=LanguagePolicy.choices(GameLanguage.korean(getContext()));String selected=GameLanguage.preference(getContext());
+        String[] values=LanguagePolicy.choices(GameLanguage.korean(getContext()),GameLanguage.myanmar(getContext()));String selected=GameLanguage.preference(getContext());
         LinearLayout row=sliderCard();row.addView(label("언어",14));LinearLayout choices=new LinearLayout(getContext());row.addView(choices);
-        String[] labels=LanguagePolicy.labels(GameLanguage.korean(getContext()));
+        String[] labels=LanguagePolicy.labels(GameLanguage.korean(getContext()),GameLanguage.myanmar(getContext()));
         for(int index=0;index<values.length;++index){final String value=values[index];Button choice=button(labels[index]);choice.setTextColor(value.equals(selected)?Color.WHITE:INK);styleChoice(choice,value.equals(selected),false);
             LinearLayout.LayoutParams layout=new LinearLayout.LayoutParams(0,dp(44),1);layout.setMargins(dp(2),dp(4),dp(2),0);choices.addView(choice,layout);
             choice.setOnClickListener(v->{if(value.equals(selected))return;if(!GameLanguage.save(getContext(),value)){Toast.makeText(getContext(),UiText.key(getContext(),"language_save_failed"),Toast.LENGTH_LONG).show();return;}reload.run();});
         }
     }
+    /** One story-font card: choices, a live preview, and the import button. */
+    private void font(ReaderFonts.Slot slot){
+        android.content.Context context=getContext();boolean main=slot==ReaderFonts.Slot.MAIN;String selected=ReaderFonts.choice(context,slot),imported=ReaderFonts.importedName(context,slot);
+        LinearLayout card=sliderCard();card.addView(label(UiText.key(context,main?"font_main":"font_myanmar"),14));
+        java.util.LinkedHashMap<String,String> choices=new java.util.LinkedHashMap<>();choices.put(ReaderFonts.DEFAULT,UiText.key(context,"font_default"));
+        if(main)choices.put(ReaderFonts.SANS,UiText.key(context,"font_sans"));if(imported!=null)choices.put(ReaderFonts.IMPORTED,imported);
+        LinearLayout row=new LinearLayout(context);card.addView(row);
+        for(java.util.Map.Entry<String,String> entry:choices.entrySet()){
+            final String value=entry.getKey();Button choice=button(entry.getValue());choice.setMaxLines(1);choice.setEllipsize(android.text.TextUtils.TruncateAt.END);styleChoice(choice,value.equals(selected),false);
+            LinearLayout.LayoutParams layout=new LinearLayout.LayoutParams(0,dp(44),1);layout.setMargins(dp(2),dp(4),dp(2),0);row.addView(choice,layout);
+            choice.setOnClickListener(v->{if(value.equals(selected))return;ReaderFonts.choose(context,slot,value);refresh();});
+        }
+        TextView sample=new TextView(context);sample.setText(main?UiText.key(context,"font_sample"):"မင်္ဂလာပါ။ မန္တလေးမြို့၌ ကျေးဇူးတင်ပါသည်။");sample.setTextColor(INK);sample.setTextSize(20);sample.setTypeface(main?ScriptText.face(false):ScriptText.myanmarFace(false));sample.setPadding(dp(4),dp(10),dp(4),dp(6));card.addView(sample);
+        Button add=button(UiText.key(context,"font_import"));add.setOnClickListener(v->{if(context instanceof SettingsActivity)((SettingsActivity)context).chooseFont(slot);});card.addView(add,new LinearLayout.LayoutParams(-1,dp(46)));
+        TextView hint=label(UiText.key(context,main?"font_main_hint":"font_myanmar_hint"),13);hint.setTextColor(0xffa7b9d0);hint.setPadding(0,dp(4),0,dp(4));card.addView(hint);
+    }
+    /** Rebuild the current tab in place, keeping the scroll position. */
+    void refresh(){int position=scroll.getScrollY();showTab();ScrollView page=scroll;page.post(()->page.scrollTo(0,position));}
     private LinearLayout sliderCard(){
         LinearLayout card=new LinearLayout(getContext());card.setOrientation(LinearLayout.VERTICAL);card.setPadding(dp(12),dp(8),dp(12),dp(6));card.setBackground(surface(0xff142236,0xff243549,8));
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.bottomMargin=dp(6);content.addView(card,p);return card;

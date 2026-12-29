@@ -16,7 +16,7 @@ import org.json.JSONObject;
 import java.util.Locale;
 /** First-run installer. A ready installation goes directly to the player without Steam initialization. */
 public final class InstallActivity extends Activity implements InstallService.Observer {
- private static final int PATCH=502;
+ private static final int PATCH=502,MYANMAR=503;
  private Installation installation;private InstallService service;private boolean bound=false,owned=false,ready=false;private String screen="";
  private LinearLayout panel;private TextView progressText,steamInfo;private ProgressBar progress;private EditText username,password,guard;private ImageView qrView;private Button qrLanToggle,qrSteamOpen;private TextView qrLanInfo;private String shownQr="";
  private final ServiceConnection connection=new ServiceConnection(){@Override public void onServiceConnected(ComponentName name,IBinder binder){service=((InstallService.LocalBinder)binder).service();screen="";service.observe(InstallActivity.this);}@Override public void onServiceDisconnected(ComponentName name){service=null;screen="";render();}};
@@ -53,7 +53,11 @@ public final class InstallActivity extends Activity implements InstallService.Ob
   if(ready)disable(primary);else emphasize(primary);
   if(!ready){steamInfo=text("",14,0xff9cb2ca);panel.addView(steamInfo);updateProgress();String patchHint=getString(R.string.setup_patch_hint);if(!patchHint.isEmpty())panel.addView(text(patchHint,14,0xff9cb2ca));}
   if(steamInstalled&&!promotePatch){space(18);patchButton(false,patchApplied);}
+  if(steamInstalled&&!patchApplied){space(12);myanmarButton();}
  }
+ private void myanmarButton(){boolean applied=false;try{applied=MyanmarPatch.installed(installation.dataRoot(installation.read()));}catch(Exception ignored){}
+  button(applied?R.string.setup_myanmar_update:R.string.setup_myanmar,()->{Intent choose=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivityForResult(choose,MYANMAR);});
+  panel.addView(text(getString(applied?R.string.setup_myanmar_applied:R.string.setup_myanmar_info),14,0xff9cb2ca));}
  private void disable(Button view){view.setEnabled(false);view.setTextColor(0xff788798);GradientDrawable fill=new GradientDrawable();fill.setColor(0xff1b2838);fill.setCornerRadius(dp(7));view.setBackground(fill);}
  private void emphasize(Button view){view.setTextSize(17);view.setTypeface(null,Typeface.BOLD);GradientDrawable fill=new GradientDrawable();fill.setColor(0xff39749d);fill.setCornerRadius(dp(7));view.setBackground(fill);view.getLayoutParams().height=dp(56);}
  private void patchButton(boolean highlighted,boolean applied){Button patch=button(applied?R.string.setup_patch_installed:R.string.setup_patch,()->{Intent choose=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivityForResult(choose,PATCH);});if(applied)disable(patch);else if(highlighted){GradientDrawable fill=new GradientDrawable();fill.setColor(0xff315a78);fill.setStroke(dp(1),0xff6591b0);fill.setCornerRadius(dp(7));patch.setBackground(fill);}if(!applied)panel.addView(text(getString(R.string.setup_patch_info),14,0xff9cb2ca));}
@@ -85,7 +89,7 @@ public final class InstallActivity extends Activity implements InstallService.Ob
 
  private void space(int size){panel.addView(new android.view.View(this),new LinearLayout.LayoutParams(1,dp(size)));}
  private int dp(float value){return Math.round(value*getResources().getDisplayMetrics().density);}
- @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(result!=RESULT_OK||data==null||data.getData()==null||service==null)return;Uri uri=data.getData();try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(SecurityException ignored){}if(request==PATCH)service.importPatch(uri);}
+ @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(result!=RESULT_OK||data==null||data.getData()==null||service==null)return;Uri uri=data.getData();try{getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(SecurityException ignored){}if(request==PATCH)service.importPatch(uri);else if(request==MYANMAR)service.importMyanmar(uri);}
  @Override public void onConfigurationChanged(Configuration config){super.onConfigurationChanged(config);systemBars();}
  @Override public void onWindowFocusChanged(boolean focus){super.onWindowFocusChanged(focus);if(focus&&panel!=null)AppUpdates.focused(this);}
  @Override protected void onPostResume(){super.onPostResume();if(panel!=null)AppUpdates.launch(this);}

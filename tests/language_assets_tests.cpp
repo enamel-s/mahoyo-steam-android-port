@@ -9,6 +9,7 @@
 namespace fs=std::filesystem;
 static int checks=0;
 static void check(bool good){++checks;if(!good)throw std::runtime_error("Language check "+std::to_string(checks));}
+static void check(bool good,const char* message){++checks;if(!good)throw std::runtime_error(std::string("Language check: ")+message);}
 static void write(const fs::path& path,const std::string& value){fs::create_directories(path.parent_path());std::ofstream f(path,std::ios::binary);f<<value;check(bool(f));}
 static std::string program(bool image=false,const std::string& imageName="fake"){
     std::vector<uint32_t> code;
@@ -58,6 +59,25 @@ int main(){
             woh_command(handle,"language","zh-Hant");auto loaded=std::string(woh_command(handle,"load","2"));
             check(loaded.find("TRADITIONAL")!=std::string::npos);check(loaded.find("\"language\":\"zh-Hant\"")!=std::string::npos);
             woh_destroy(handle);
+        }
+        {
+            // Myanmar overlay: own table, English slot for script checks and _en asset fallback.
+            const auto game=owned/"myanmar";const std::string burmese=u8"\u1019\u103C\u1014\u103A\u1019\u102C";
+            for(const auto& pair:std::vector<std::pair<std::string,std::string>>{{"ja","JAPANESE"},{"en","ENGLISH"},{"zc","SIMPLIFIED"},{"zt","TRADITIONAL"}})write(game/("text/script_text_"+pair.first+".ctd"),pair.second+"\n");
+            write(game/"scripts/1_0.chs",program());
+            for(const auto& suffix:{"ja","en","zc","zt"})write(game/(std::string("images/title_titlelogo_")+suffix+".cbg.png"),"fixture");
+            {auto handle=woh_create_configured(game.string().c_str(),"vanilla","ja");auto state=std::string(woh_command(handle,"language","my"));check(state.find("not available")!=std::string::npos,"Myanmar is rejected before its overlay is installed");woh_destroy(handle);}
+            write(game/"text/my/script_text_my.ctd",burmese+"\n");write(game/"images/my/title_titlelogo_en.cbg.png","fixture");
+            write(game/"meta/language-assets.tsv","WOHLANGASSETS1\nmy script_text_my.ctd text/my/script_text_my.ctd 0 0\nmy title_titlelogo_en.cbg images/my/title_titlelogo_en.cbg.png 0 0\n");
+            auto handle=woh_create_configured(game.string().c_str(),"vanilla","my");woh_command(handle,"textSpeed","0");
+            auto state=std::string(woh_snapshot(handle));check(state.find("\"language\":\"my\"")!=std::string::npos,"Myanmar is selectable once installed");
+            check(state.find("title_titlelogo_en.cbg")!=std::string::npos,"Myanmar falls back to English-localized asset names");
+            state=woh_command(handle,"action","start");check(state.find(burmese)!=std::string::npos&&state.find("ENGLISH")==std::string::npos,"Myanmar table replaces dialogue");
+            check(state.find("\"visibleCharacters\":3")!=std::string::npos,"Myanmar reveal counts syllable clusters");
+            state=woh_command(handle,"language","ja");check(state.find("JAPANESE")!=std::string::npos);
+            state=woh_command(handle,"language","my");check(state.find(burmese)!=std::string::npos,"live switch back to Myanmar");woh_destroy(handle);
+            write(game/"meta/game-edition.txt","WOHEDITION1\nkorean\n");bool rejected=false;
+            try{mahoyo::language::Assets assets;assets.open(game);}catch(const std::exception&){rejected=true;}check(rejected,"Myanmar overlay is vanilla-only");
         }
         {
             const auto game=owned/"edition-switch";
