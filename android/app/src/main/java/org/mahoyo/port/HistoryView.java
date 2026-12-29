@@ -65,12 +65,12 @@ final class HistoryView extends SwipeDialog {
     }
     static final class Layout {
         final Glyph[] glyphs;final float height;final String caption;
-        Layout(HistoryModel.Group group,float width,float font,TextPaint paint){ArrayList<Glyph> out=new ArrayList<>();StringBuilder description=new StringBuilder();paint.setTypeface(NORMAL);paint.setTextSize(font);float x=0,y=-paint.ascent()+font*.7f,line=ScriptText.lineAdvance(font,myanmar(group));
+        Layout(HistoryModel.Group group,float width,float font,TextPaint paint){ArrayList<Glyph> out=new ArrayList<>();StringBuilder description=new StringBuilder();paint.setTypeface(ScriptText.face(false));paint.setTextSize(font);float x=0,y=-paint.ascent()+font*.7f,line=ScriptText.lineAdvance(font,myanmar(group));
             for(HistoryModel.Row row:group.rows){y+=row.leadingBreaks*line;if(row.leadingBreaks>0){description.append('\n');x=0;}
                 for(HistoryModel.Run run:HistoryModel.runs(row)){
                     List<TextOverlay.NativeTextToken> tokens;
                     try{tokens=TextOverlay.NativeTextToken.parse((run.italic?"@i":"")+run.text);}catch(IllegalArgumentException malformed){tokens=TextOverlay.NativeTextToken.parse((run.italic?"@i":"")+plain(run.text));}
-                    for(int index=0;index<tokens.size();index++){TextOverlay.NativeTextToken token=tokens.get(index);if(token.newline){description.append('\n');x=0;y+=line;continue;}paint.setTypeface(token.italic?ITALIC:NORMAL);paint.setTextSize(font);float measured=ScriptText.measure(paint,token.base,token.italic);
+                    for(int index=0;index<tokens.size();index++){TextOverlay.NativeTextToken token=tokens.get(index);if(token.newline){description.append('\n');x=0;y+=line;continue;}paint.setTypeface(ScriptText.face(token.italic));paint.setTextSize(font);float measured=ScriptText.measure(paint,token.base,token.italic);
                         if(token.splittable(measured,width)){tokens.remove(index);tokens.addAll(index,token.clusters());index--;continue;}
                         if(token.soft&&x+measured>width)continue;
                         description.append(token.base);
@@ -89,17 +89,16 @@ final class HistoryView extends SwipeDialog {
         int first(float top){int lo=0,hi=glyphs.length;while(lo<hi){int mid=(lo+hi)>>>1;if(glyphs[mid].y<top)lo=mid+1;else hi=mid;}return lo;}
         private static String plain(String value){return value.replaceAll("<([^<>|]+)\\|[^<>]*>","$1").replaceAll("<[^>]*>","");}
     }
-    private static final Typeface NORMAL=Typeface.create("serif",Typeface.NORMAL),ITALIC=Typeface.create("serif",Typeface.ITALIC);
     static final class LayoutCache extends LinkedHashMap<String,Layout> {
         LayoutCache(){super(32,.75f,true);}@Override protected boolean removeEldestEntry(Map.Entry<String,Layout> entry){return size()>32;}
     }
     private static final class MessageView extends View {
         final LayoutCache cache;final TextPaint paint=new TextPaint(Paint.ANTI_ALIAS_FLAG|Paint.SUBPIXEL_TEXT_FLAG);final Rect clip=new Rect();HistoryModel.Group group;Layout layout;
-        MessageView(Context context,LayoutCache cache){super(context);this.cache=cache;paint.setTypeface(NORMAL);paint.setTextLocale(java.util.Locale.forLanguageTag(UiText.language()));setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);}
+        MessageView(Context context,LayoutCache cache){super(context);this.cache=cache;paint.setTypeface(ScriptText.face(false));paint.setTextLocale(java.util.Locale.forLanguageTag(UiText.language()));setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);}
         void group(HistoryModel.Group value){if(group==value)return;group=value;layout=null;requestLayout();invalidate();}
-        @Override protected void onMeasure(int widthSpec,int heightSpec){int width=Math.max(1,MeasureSpec.getSize(widthSpec));float font=18*getResources().getDisplayMetrics().scaledDensity;paint.setTextLocale(java.util.Locale.forLanguageTag(UiText.language()));String key=group==null?"":UiText.language()+":"+group.key+":"+width+":"+Float.floatToIntBits(font);layout=cache.get(key);if(layout==null&&group!=null){layout=new Layout(group,width,font,paint);cache.put(key,layout);}setContentDescription(layout==null?"":layout.caption);setMeasuredDimension(width,Math.max(1,(int)Math.ceil(layout==null?font*1.65:layout.height)));}
-        @Override protected void onDraw(Canvas canvas){super.onDraw(canvas);if(layout==null)return;float font=18*getResources().getDisplayMetrics().scaledDensity;canvas.getClipBounds(clip);float lower=clip.top-font*1.5f,upper=clip.bottom+font*1.5f;boolean italic=false,styled=false;int color=0,shadow=0;paint.setTypeface(NORMAL);paint.setTextSize(font);
-            for(int i=layout.first(lower);i<layout.glyphs.length;i++){Glyph glyph=layout.glyphs[i];if(glyph.y>upper)break;if(italic!=glyph.italic){italic=glyph.italic;paint.setTypeface(italic?ITALIC:NORMAL);}if(!styled||color!=glyph.color||shadow!=glyph.shadow){styled=true;color=glyph.color;shadow=glyph.shadow;paint.setColor(color);paint.setShadowLayer(Math.max(1,font*.04f),0,font*.025f,shadow);}ScriptText.draw(canvas,glyph.base,glyph.x,glyph.y,paint,glyph.italic);if(!glyph.reading.isEmpty()){paint.setTextSize(font*.45f);canvas.drawText(glyph.reading,glyph.rx,glyph.ry,paint);paint.setTextSize(font);}}
+        @Override protected void onMeasure(int widthSpec,int heightSpec){int width=Math.max(1,MeasureSpec.getSize(widthSpec));float font=18*getResources().getDisplayMetrics().scaledDensity;paint.setTextLocale(java.util.Locale.forLanguageTag(UiText.language()));String key=group==null?"":UiText.language()+":"+group.key+":"+width+":"+Float.floatToIntBits(font)+":"+ScriptText.fontRevision();layout=cache.get(key);if(layout==null&&group!=null){layout=new Layout(group,width,font,paint);cache.put(key,layout);}setContentDescription(layout==null?"":layout.caption);setMeasuredDimension(width,Math.max(1,(int)Math.ceil(layout==null?font*1.65:layout.height)));}
+        @Override protected void onDraw(Canvas canvas){super.onDraw(canvas);if(layout==null)return;float font=18*getResources().getDisplayMetrics().scaledDensity;canvas.getClipBounds(clip);float lower=clip.top-font*1.5f,upper=clip.bottom+font*1.5f;boolean italic=false,styled=false;int color=0,shadow=0;paint.setTypeface(ScriptText.face(false));paint.setTextSize(font);
+            for(int i=layout.first(lower);i<layout.glyphs.length;i++){Glyph glyph=layout.glyphs[i];if(glyph.y>upper)break;if(italic!=glyph.italic){italic=glyph.italic;paint.setTypeface(ScriptText.face(italic));}if(!styled||color!=glyph.color||shadow!=glyph.shadow){styled=true;color=glyph.color;shadow=glyph.shadow;paint.setColor(color);paint.setShadowLayer(Math.max(1,font*.04f),0,font*.025f,shadow);}ScriptText.draw(canvas,glyph.base,glyph.x,glyph.y,paint,glyph.italic);if(!glyph.reading.isEmpty()){paint.setTextSize(font*.45f);canvas.drawText(glyph.reading,glyph.rx,glyph.ry,paint);paint.setTextSize(font);}}
         }
     }
 }

@@ -1,6 +1,7 @@
 package org.mahoyo.port;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -13,7 +14,7 @@ public final class SettingsActivity extends Activity {
     private SettingsRotation rotation;
     @Override protected void attachBaseContext(android.content.Context context){super.attachBaseContext(GameLanguage.localized(context));}
     @Override public void onCreate(Bundle state){
-        super.onCreate(state);UiText.refresh(this);setTitle(UiText.key(this,"settings"));setRequestedOrientation(state==null?ActivityInfo.SCREEN_ORIENTATION_LOCKED:state.getInt("orientation",ActivityInfo.SCREEN_ORIENTATION_LOCKED));
+        super.onCreate(state);UiText.refresh(this);ReaderFonts.load(this);setTitle(UiText.key(this,"settings"));setRequestedOrientation(state==null?ActivityInfo.SCREEN_ORIENTATION_LOCKED:state.getInt("orientation",ActivityInfo.SCREEN_ORIENTATION_LOCKED));
         android.view.Display entryDisplay=getWindowManager().getDefaultDisplay();android.util.DisplayMetrics metrics=new android.util.DisplayMetrics();entryDisplay.getRealMetrics(metrics);rotation=new SettingsRotation((entryDisplay.getRotation()%2==0)==(metrics.widthPixels>metrics.heightPixels));
         orientation=new OrientationEventListener(this){@Override public void onOrientationChanged(int degrees){int requested=rotation.sample(degrees,SystemClock.uptimeMillis());if(requested>=0)setRequestedOrientation(requested);}};
         WindowManager.LayoutParams attrs=getWindow().getAttributes();android.view.Display display=getWindowManager().getDefaultDisplay();float rate=0;
@@ -22,6 +23,37 @@ public final class SettingsActivity extends Activity {
         panel=new SettingsPanel(this,state==null?0:state.getInt("tab"),this::finish,this::recreate);setContentView(panel);panel.swipeDismiss(()->{finish();overridePendingTransition(0,0);});
         android.os.ResultReceiver preview=getIntent().getParcelableExtra("previewReady");
         if(preview!=null)panel.getViewTreeObserver().addOnDrawListener(new android.view.ViewTreeObserver.OnDrawListener(){private boolean sent;@Override public void onDraw(){if(sent)return;sent=true;panel.post(()->{panel.getViewTreeObserver().removeOnDrawListener(this);preview.send(0,null);});}});
+    }
+    private static final int FONT_REQUEST=611;
+    private boolean importingFont;
+    void chooseFont(ReaderFonts.Slot slot){
+        if(importingFont)return;
+        // Font MIME types vary between file managers, so the file itself is checked after picking.
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+        try{startActivityForResult(intent,FONT_REQUEST+slot.ordinal());}catch(android.content.ActivityNotFoundException missing){toast("font_no_picker");}
+    }
+    @Override protected void onActivityResult(int request,int result,Intent data){
+        super.onActivityResult(request,result,data);int index=request-FONT_REQUEST;ReaderFonts.Slot[] slots=ReaderFonts.Slot.values();
+        if(index<0||index>=slots.length||result!=RESULT_OK||data==null||data.getData()==null||importingFont)return;
+        android.content.Context app=getApplicationContext();android.net.Uri uri=data.getData();ReaderFonts.Slot slot=slots[index];importingFont=true;
+        new Thread(()->{
+            String message;boolean imported=false;
+            try{message=ReaderFonts.importFont(app,slot,uri,displayName(app,uri))?"font_imported":"font_no_shaping";imported=true;}
+            catch(ReaderFonts.NoMyanmar missing){message="font_no_myanmar";}
+            catch(Exception invalid){message="font_invalid";}
+            String key=message;boolean changed=imported;
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(()->{
+                importingFont=false;if(changed)ReaderFonts.apply(app);
+                if(isDestroyed())return;toast(key);if(changed)panel.refresh();
+            });
+        },"font-import").start();
+    }
+    private void toast(String key){android.widget.Toast.makeText(this,UiText.key(this,key),android.widget.Toast.LENGTH_LONG).show();}
+    private static String displayName(android.content.Context context,android.net.Uri uri){
+        try(android.database.Cursor cursor=context.getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){
+            if(cursor!=null&&cursor.moveToFirst()){String name=cursor.getString(0);if(name!=null&&!name.trim().isEmpty())return name.trim();}
+        }catch(RuntimeException unavailable){}
+        return "font";
     }
     @Override protected void onResume(){super.onResume();AppUpdates.resumeInstall(this);if(orientation.canDetectOrientation())orientation.enable();}
     @Override protected void onDestroy(){AppUpdates.detach(this);super.onDestroy();}

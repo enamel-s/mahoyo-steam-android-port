@@ -5,15 +5,32 @@ The app can display Unicode Burmese in dialogue, history and choices, using a tr
 | Part | Status |
 | --- | --- |
 | Shaped Burmese text, syllable-by-syllable reveal, custom fonts | Done |
+| Font choice and import in Settings | Done |
 | Patch ZIP import and the မြန်မာ language option | Done |
 | Tool that turns a translation spreadsheet into a patch | Not started |
 | App menus and settings in Burmese | Not started |
 | Artwork for images with baked-in text | The importer accepts it; none has been made |
 | Test on a real phone | Not done |
 
-## Add your fonts
+## Change fonts in the app
 
-Create `android/app/src/main/res/font/` and put the files there before building the APK:
+Open **Settings → Display** and scroll to the font cards. Each has a preview, and changes apply when you return to the game.
+
+| Card | Choices | Used for |
+| --- | --- | --- |
+| **Story font** | Default, Sans-serif, or an imported file | All story text except Burmese |
+| **Myanmar font** | Default, or an imported file | Burmese text only |
+
+- Tap **Import a font file…** and pick a `.ttf` or `.otf` file of up to 64 MB. The app keeps its own copy, so you can delete the original.
+- Each card remembers one imported font. Importing another replaces it.
+- The app refuses files that aren't usable fonts, and refuses a Myanmar font without Burmese letters. The current font then stays in use.
+- If a Myanmar font has the letters but no Unicode shaping rules, the app applies it and warns that it may be Zawgyi. Check the preview.
+- Characters missing from a font come from the phone's own fonts. Italic text is slanted from the imported font.
+- Menus and text inside images don't change. The Myanmar card isn't shown on the Korean edition.
+
+## Bundle a default Myanmar font
+
+A bundled font is what **Default** means on the Myanmar card. Create `android/app/src/main/res/font/` and put the files there before building the APK:
 
 | File | Required | If missing |
 | --- | --- | --- |
@@ -98,6 +115,7 @@ No rule breaks inside a syllable, except that a word too long for a whole line i
 - **Shaping:** `ScriptText.java` passes Burmese to Android in whole runs, so stacked consonants, kinzi and vowel signs are positioned by the font. Text without Burmese takes the original path.
 - **Layout:** `TextOverlay.java`, `HistoryView.java` and `ChoiceView.java` join neighbouring pieces on a line, so breaking text up for wrapping doesn't change its spacing.
 - **Reveal:** a consonant and its marks appear together. `RevealUnits` in `runtime/text.cpp` and `ScriptText.Units` must count identically. Change both together, or the reveal goes out of step.
+- **Fonts:** `ReaderFonts.java` stores the choices and imported files, and `FontFile.java` checks a file before it is used. Layout caches include `ScriptText.fontRevision()`, so changing the font re-measures the text.
 - **Patch files:** `MyanmarPatch.java` writes to `text/my`, `images/my` and two files in `meta`. It never changes the original game files.
 - **Language slot:** scripts see Myanmar as English, so language-specific scenes follow the English version.
 
@@ -113,11 +131,12 @@ python3 scripts/android-myanmar-check.py
 python3 scripts/android-panel-check.py
 ```
 
-`android-myanmar-check.py` needs JDK and `clang++`. It compares the Java and C++ reveal counts on 3,000 random strings. It isn't part of `check-android.ps1` yet. `MyanmarPatchTest` covers the importer and runs with the app's unit tests.
+`android-myanmar-check.py` needs JDK and `clang++`. It compares the Java and C++ reveal counts on 3,000 random strings. It isn't part of `check-android.ps1` yet. `MyanmarPatchTest` covers the patch importer and `FontFileTest` covers the font checks. Both run with the app's unit tests.
 
 ### Check on a phone
 
 - [ ] The APK builds with your fonts and uses them
+- [ ] Importing a font in Settings works, and the game uses it when you go back
 - [ ] A patch imports, and မြန်မာ appears in the language list
 - [ ] Dialogue, history and choices are readable and don't overflow
 - [ ] Lines wrap at sensible places

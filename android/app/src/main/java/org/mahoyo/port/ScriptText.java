@@ -138,12 +138,24 @@ final class ScriptText {
     }
 
     // ---- Fonts and drawing ----
-    private static volatile Typeface myanmarRegular,myanmarItalic;
+    private static volatile Typeface mainRegular,mainItalic,myanmarRegular,myanmarItalic;
+    private static volatile int fontRevision;
+    // Created on first draw, so the text rules above stay usable without Android (importer tests).
+    private static final class Serif {static final Typeface REGULAR=Typeface.create("serif",Typeface.NORMAL),ITALIC=Typeface.create("serif",Typeface.ITALIC);}
+    /** Changes whenever a face changes; layout caches include it because glyph widths change too. */
+    static int fontRevision(){return fontRevision;}
+    /** Install the face for non-Myanmar story text; null means the system serif font. */
+    static void mainFont(Typeface regular){mainRegular=regular;mainItalic=regular==null?null:Typeface.create(regular,Typeface.ITALIC);fontRevision++;}
+    /** The story text face for everything except Myanmar runs. */
+    static Typeface face(boolean italic){
+        Typeface chosen=italic?mainItalic:mainRegular;if(chosen!=null)return chosen;
+        return italic?Serif.ITALIC:Serif.REGULAR;
+    }
     /** Install the Myanmar faces; null regular means the system serif fallback chain. */
-    static void fonts(Typeface regular,Typeface italic){myanmarRegular=regular;myanmarItalic=italic;lineRatio=Float.NaN;}
+    static void fonts(Typeface regular,Typeface italic){myanmarRegular=regular;myanmarItalic=italic;lineRatio=Float.NaN;fontRevision++;}
     static Typeface myanmarFace(boolean italic){
         Typeface regular=myanmarRegular;
-        if(regular==null)return Typeface.create("serif",italic?Typeface.ITALIC:Typeface.NORMAL);
+        if(regular==null)return italic?Serif.ITALIC:Serif.REGULAR;
         if(!italic)return regular;
         Typeface slanted=myanmarItalic;
         // Without a dedicated italic file, Android synthesizes the slant (fake italic).
